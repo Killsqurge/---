@@ -1,47 +1,134 @@
-using System;
+﻿using System;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
-using System.Threading;
+
 namespace ZeroApp
 {
     class GameServer
     {
+        
+
         public static void StartServer(Game game)
         {
             TcpListener server = new TcpListener(IPAddress.Any, 5000);
             server.Start();
-            Console.WriteLine("������ �������. �������� ��������...");
+            Console.WriteLine("Сервер запущен на порту 5000. Ожидание клиента...");
 
             TcpClient client = server.AcceptTcpClient();
-            Console.WriteLine("����� �����������!");
+            Console.WriteLine("Клиент подключился!\n");
+
             NetworkStream stream = client.GetStream();
+
+            
+            char currentPlayer = 'X';
+
+            
+            SendBoard(stream, game);
 
             while (true)
             {
-                try
-                {
-                    // ���������� ����� �������
-                    string data = SerializeBoard(game);
-                    byte[] buffer = Encoding.UTF8.GetBytes(data);
-                    stream.Write(buffer, 0, buffer.Length);
+                DrawBoard(game);
 
-                    // �������� ��� �� �������
-                    if (stream.DataAvailable)
+                if (currentPlayer == 'O')
+                {
+                    
+                    Console.WriteLine("Ваш ход (O).");
+                    string? move = null;
+                    while (true)
                     {
-                        byte[] moveBuffer = new byte[1024];
-                        int bytesRead = stream.Read(moveBuffer, 0, moveBuffer.Length);
-                        string move = Encoding.UTF8.GetString(moveBuffer, 0, bytesRead);
-                        ApplyMove(game, move);
+                        Console.Write("Введите координаты (строка столбец, например: 1 2): ");
+                        move = Console.ReadLine();
+                        if (TryApplyMove(game, move, currentPlayer))
+                            break;
+                        Console.WriteLine("Неверный ход, попробуйте снова.");
                     }
-
-                    Thread.Sleep(100);
                 }
-                catch
+                else
                 {
-                    Console.WriteLine("����� ����������");
+                    
+                    Console.WriteLine("Ожидание хода клиента (X)...");
+                    string? move = ReceiveMessage(stream);
+                    if (move == null)
+                    {
+                        Console.WriteLine("Клиент отключился.");
+                        break;
+                    }
+                    
+                    ApplyMoveZeroBased(game, move, currentPlayer);
+                }
+
+                
+                SendBoard(stream, game);
+
+                
+                if (game.CheckWin(currentPlayer))
+                {
+                    DrawBoard(game);
+                    Console.WriteLine($"\nИгрок {currentPlayer} выиграл!");
+                    string endMsg = currentPlayer == 'O' ? "END:WIN_O" : "END:WIN_X";
+                    SendMessage(stream, endMsg);
                     break;
                 }
+
+                
+                if (game.IsDraw())
+                {
+                    DrawBoard(game);
+                    Console.WriteLine("\nНичья!");
+                    SendMessage(stream, "END:DRAW");
+                    break;
+                }
+
+                
+                currentPlayer = currentPlayer == 'O' ? 'X' : 'O';
+            }
+
+            client.Close();
+            server.Stop();
+        }
+
+        static void SendBoard(NetworkStream stream, Game game)
+        {
+            string boardData = "BOARD:" + SerializeBoard(game);
+            SendMessage(stream, boardData);
+        }
+
+        static void SendMessage(NetworkStream stream, string message)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(message);
+            
+            byte[] lenBytes = BitConverter.GetBytes(data.Length);
+            stream.Write(lenBytes, 0, 4);
+            stream.Write(data, 0, data.Length);
+        }
+
+        static string? ReceiveMessage(NetworkStream stream)
+        {
+            try
+            {
+                byte[] lenBytes = new byte[4];
+                int read = 0;
+                while (read < 4)
+                {
+                    int r = stream.Read(lenBytes, read, 4 - read);
+                    if (r == 0) return null;
+                    read += r;
+                }
+                int len = BitConverter.ToInt32(lenBytes, 0);
+                byte[] data = new byte[len];
+                read = 0;
+                while (read < len)
+                {
+                    int r = stream.Read(data, read, len - read);
+                    if (r == 0) return null;
+                    read += r;
+                }
+                return Encoding.UTF8.GetString(data);
+            }
+            catch
+            {
+                return null;
             }
         }
 
@@ -49,22 +136,45 @@ namespace ZeroApp
         {
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < 3; i++)
-            {
                 for (int j = 0; j < 3; j++)
-                    sb.Append(game.Board[i, j] + ",");
-                sb.AppendLine();
-            }
-            return sb.ToString();
+                    sb.Append(game.Board[i, j] == ' ' ? '_' : game.Board[i, j]);
+            return sb.ToString(); 
         }
 
-        static void ApplyMove(Game game, string move)
+        static bool TryApplyMove(Game game, string? move, char player)
         {
-            string[] parts = move.Split(' ');
-            if (parts.Length != 3) return;
-            char symbol = parts[0][0];
-            int row = int.Parse(parts[1]);
-            int col = int.Parse(parts[2]);
-            game.MakeMove(row, col, symbol);
+            if (move == null) return false;
+            string[] parts = move.Trim().Split(' ');
+            if (parts.Length != 2) return false;
+            if (!int.TryParse(parts[0], out int row) || !int.TryParse(parts[1], out int col)) return false;
+            row--; col--;
+            if (row < 0 || row > 2 || col < 0 || col > 2) return false;
+            return game.MakeMove(row, col, player);
+        }
+
+        
+        static void ApplyMoveZeroBased(Game game, string move, char player)
+        {
+            string[] parts = move.Trim().Split(' ');
+            if (parts.Length != 2) return;
+            if (!int.TryParse(parts[0], out int row) || !int.TryParse(parts[1], out int col)) return;
+            game.MakeMove(row, col, player);
+        }
+
+        static void DrawBoard(Game game)
+        {
+            Console.WriteLine("\n    1   2   3");
+            Console.WriteLine("  ╔═══╦═══╦═══╗");
+            for (int i = 0; i < 3; i++)
+            {
+                Console.Write($"{i + 1} ║");
+                for (int j = 0; j < 3; j++)
+                    Console.Write($" {game.Board[i, j]} ║");
+                Console.WriteLine();
+                if (i < 2)
+                    Console.WriteLine("  ╠═══╬═══╬═══╣");
+            }
+            Console.WriteLine("  ╚═══╩═══╩═══╝\n");
         }
     }
 }

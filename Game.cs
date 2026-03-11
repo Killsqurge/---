@@ -58,15 +58,13 @@ namespace ZeroApp
             return false;
         }
 
-        
-       
+
+
         public bool IsDraw()
         {
+            if (CheckWin('X') || CheckWin('O')) return false;
             foreach (char cell in Board)
-            {
-                if (cell == ' ')
-                    return false;
-            }
+                if (cell == ' ') return false;
             return true;
         }
     }
