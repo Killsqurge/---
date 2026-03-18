@@ -1,16 +1,14 @@
 using System;
 namespace ZeroApp
-
 {
     class Program
     {
-            private static Game game = null!;
-            private static Bot bot = null!;
-            private static Difficulty difficulty;
-            private static bool isPlayerVsPlayer;
-            private static char currentPlayer;
-            private static bool isNetworkGame = false;
-
+        private static Game game = null!;
+        private static Bot bot = null!;
+        private static Difficulty difficulty;
+        private static bool isPlayerVsPlayer;
+        private static char currentPlayer;
+        private static bool isNetworkGame = false;
 
         static void Main(string[] args)
         {
@@ -25,11 +23,10 @@ namespace ZeroApp
             while (true)
             {
                 PlayGame();
-                Console.WriteLine("\n Нажмите любую клавишу для новой игры или 'Q' для выхода...");
+                Console.WriteLine("\nНажмите любую клавишу для новой игры или 'Q' для выхода...");
                 var key = Console.ReadKey().Key;
                 if (key == ConsoleKey.Q)
-                break;
-
+                    break;
                 ResetGame();
             }
         }
@@ -40,29 +37,14 @@ namespace ZeroApp
             Console.WriteLine("1. Easy");
             Console.WriteLine("2. Medium");
             Console.WriteLine("3. Hard");
-            difficulty = (Difficulty)int.Parse(Console.ReadLine());
+            // Исправлено: убран лишний int.Parse + второй ReadLine, был двойной ввод
             while (true)
             {
-                string input = Console.ReadLine();
-                if (input == "1")
-                {
-                    difficulty = Difficulty.Easy;
-                    break;
-                }
-                if (input == "2")
-                {
-                    difficulty = Difficulty.Medium;
-                    break;
-                }
-                if (input == "3")
-                {
-                    difficulty = Difficulty.Hard;
-                    break;
-                }
-                else
-                {
-                    Console.WriteLine("\n Неверный ввод");
-                }
+                string? input = Console.ReadLine();
+                if (input == "1") { difficulty = Difficulty.Easy; break; }
+                if (input == "2") { difficulty = Difficulty.Medium; break; }
+                if (input == "3") { difficulty = Difficulty.Hard; break; }
+                Console.WriteLine("Неверный ввод. Введите 1, 2 или 3.");
             }
         }
 
@@ -88,162 +70,155 @@ namespace ZeroApp
                 }
                 else if (input == "3")
                 {
-                isNetworkGame = true;
-                SetupNetworkGame();
-                break;
+                    isNetworkGame = true;
+                    SetupNetworkGame();
+                    break;
                 }
                 else
                 {
-                    Console.WriteLine("Неверный ввод. Пожалуйста, выберите 1 или 2.");
+                    Console.WriteLine("Неверный ввод. Выберите 1, 2 или 3.");
                 }
             }
         }
+
         static void SetupNetworkGame()
         {
             Console.WriteLine("Вы хотите быть сервером или клиентом?");
             Console.WriteLine("1 - сервер, 2 - клиент");
-            string input = Console.ReadLine()!; 
-            if (input == "1")
+            while (true)
             {
-                GameServer.StartServer(game);
-            }
-            else if (input == "2")
-            {
-                GameClient.StartClient(game);
-            }
-            else
-            {
-                Console.WriteLine("неверный ввод"); 
-            }
-        }
-        static void PlayGame()
+                string? input = Console.ReadLine();
+                if (input == "1")
                 {
-                    Console.Clear();
-                    while (true)
-                    {
-                        DrawBoard();
-
-                        if (isPlayerVsPlayer)
-                        {
-                            Console.WriteLine($"\n Ход игрока: {currentPlayer}");
-                        }
-                        else
-                        {
-                            Console.WriteLine("\n Ваш ход (X)");
-                        }
-                        if (!MakePlayerMove())
-                            continue;
-
-                        DrawBoard();
-
-                        char playerSymbol = isPlayerVsPlayer ? currentPlayer : 'X';
-                        if(game.CheckWin(playerSymbol))
-                        {
-                            if (isPlayerVsPlayer)
-                            {
-                                Console.WriteLine($"\n Игрок {playerSymbol} победил");
-                            }
-                            else
-                            {
-                                Console.WriteLine("Вы победили");
-                            }
-                            break;
-                        }   
-             if (game.IsDraw())
-                {
-                    Console.WriteLine("\n Ничья!");
+                    GameServer.StartServer(game);
                     break;
                 }
-            if (isPlayerVsPlayer)
-            {
-                currentPlayer = currentPlayer == 'X' ? 'O' : 'X';
+                else if (input == "2")
+                {
+                    GameClient.StartClient(game);
+                    break;
+                }
+                else
+                {
+                    Console.WriteLine("Неверный ввод. Введите 1 или 2.");
+                }
             }
-            else
+        }
+
+        static void PlayGame()
+        {
+            Console.Clear();
+            while (true)
             {
-                Console.WriteLine("\n Ход Бота");
-                MakeBotMove();
                 DrawBoard();
-            }
-            if (game.CheckWin('O'))
-            {
-                Console.WriteLine("\n Бот победил");
-                break;
-            }
-            if(game.IsDraw())
-            {
-                 Console.WriteLine("\n Ничья!");
+
+                if (isPlayerVsPlayer)
+                    Console.WriteLine($"\nХод игрока: {currentPlayer}");
+                else
+                    Console.WriteLine("\nВаш ход (X)");
+
+                if (!MakePlayerMove())
+                    continue;
+
+                DrawBoard();
+
+                char playerSymbol = isPlayerVsPlayer ? currentPlayer : 'X';
+                if (game.CheckWin(playerSymbol))
+                {
+                    Console.WriteLine(isPlayerVsPlayer
+                        ? $"\nИгрок {playerSymbol} победил!"
+                        : "\nВы победили!");
+                    break;
+                }
+
+                if (game.IsDraw())
+                {
+                    Console.WriteLine("\nНичья!");
+                    break;
+                }
+
+                if (isPlayerVsPlayer)
+                {
+                    currentPlayer = currentPlayer == 'X' ? 'O' : 'X';
+                }
+                else
+                {
+                    Console.WriteLine("\nХод бота...");
+                    MakeBotMove();
+                    DrawBoard();
+
+                    if (game.CheckWin('O'))
+                    {
+                        Console.WriteLine("\nБот победил!");
                         break;
+                    }
+                    if (game.IsDraw())
+                    {
+                        Console.WriteLine("\nНичья!");
+                        break;
+                    }
+                }
             }
         }
-        }
+
         static bool MakePlayerMove()
         {
-             Console.Write("Введите координаты (строка столбец, например: 1 2): ");
-             string input = Console.ReadLine();
+            Console.Write("Введите координаты (строка столбец, например: 1 2): ");
+            string? input = Console.ReadLine();
+            if (string.IsNullOrWhiteSpace(input)) return false;
+
             string[] parts = input.Split(new[] { ' ', ',', '\t' }, StringSplitOptions.RemoveEmptyEntries);
-            
             if (parts.Length != 2)
             {
-                Console.WriteLine("❌ Неверный формат! Используйте: строка столбец (например: 1 2)");
+                Console.WriteLine("❌ Неверный формат! Пример: 1 2");
                 return false;
             }
-
             if (!int.TryParse(parts[0], out int row) || !int.TryParse(parts[1], out int col))
             {
                 Console.WriteLine("❌ Координаты должны быть числами!");
                 return false;
             }
-            row--;
-            col--;
+            row--; col--;
             if (row < 0 || row > 2 || col < 0 || col > 2)
             {
-                Console.WriteLine("❌ Координаты должны быть от 1 до 3!");
+                Console.WriteLine("❌ Координаты от 1 до 3!");
                 return false;
             }
-
             char playerSymbol = isPlayerVsPlayer ? currentPlayer : 'X';
-            
             if (!game.MakeMove(row, col, playerSymbol))
             {
                 Console.WriteLine("❌ Эта ячейка уже занята!");
                 return false;
             }
-
             return true;
         }
+
         static void MakeBotMove()
         {
             var (row, col) = bot.GetMove(game, difficulty);
             game.MakeMove(row, col, 'O');
         }
+
         static void DrawBoard()
         {
             Console.WriteLine("    1   2   3");
             Console.WriteLine("  ╔═══╦═══╦═══╗");
-
             for (int i = 0; i < 3; i++)
             {
                 Console.Write($"{i + 1} ║");
                 for (int j = 0; j < 3; j++)
-                {
-                    char cell = game.Board[i, j];
-                    char display = cell == ' ' ? ' ' : cell;
-                    Console.Write($" {display} ║");
-                }
+                    Console.Write($" {game.Board[i, j]} ║");
                 Console.WriteLine();
-
                 if (i < 2)
                     Console.WriteLine("  ╠═══╬═══╬═══╣");
             }
-
             Console.WriteLine("  ╚═══╩═══╩═══╝");
         }
+
         static void ResetGame()
         {
             game.Reset();
             currentPlayer = 'X';
         }
-        
-        
     }
 }
