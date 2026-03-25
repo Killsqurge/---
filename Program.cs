@@ -37,7 +37,6 @@ namespace ZeroApp
             Console.WriteLine("1. Easy");
             Console.WriteLine("2. Medium");
             Console.WriteLine("3. Hard");
-            // Исправлено: убран лишний int.Parse + второй ReadLine, был двойной ввод
             while (true)
             {
                 string? input = Console.ReadLine();
@@ -54,6 +53,7 @@ namespace ZeroApp
             Console.WriteLine("1. Игрок против бота");
             Console.WriteLine("2. Игрок против игрока");
             Console.WriteLine("3. Игрок против игрока по сети");
+            Console.WriteLine("4. Бот против бота по сети");  // новый режим
             while (true)
             {
                 string? input = Console.ReadLine();
@@ -71,31 +71,61 @@ namespace ZeroApp
                 else if (input == "3")
                 {
                     isNetworkGame = true;
-                    SetupNetworkGame();
+                    SetupNetworkGame(botMode: false);
+                    break;
+                }
+                else if (input == "4")
+                {
+                    isNetworkGame = true;
+                    SetupNetworkGame(botMode: true);
                     break;
                 }
                 else
                 {
-                    Console.WriteLine("Неверный ввод. Выберите 1, 2 или 3.");
+                    Console.WriteLine("Неверный ввод. Выберите 1, 2, 3 или 4.");
                 }
             }
         }
 
-        static void SetupNetworkGame()
+        static void SetupNetworkGame(bool botMode)
         {
-            Console.WriteLine("Вы хотите быть сервером или клиентом?");
-            Console.WriteLine("1 - сервер, 2 - клиент");
+            
+            Difficulty botDifficulty = Difficulty.Hard;
+            if (botMode)
+            {
+                Console.WriteLine("Уровень сложности бота:");
+                Console.WriteLine("1. Easy");
+                Console.WriteLine("2. Medium");
+                Console.WriteLine("3. Hard");
+                while (true)
+                {
+                    string? diff = Console.ReadLine();
+                    if (diff == "1") { botDifficulty = Difficulty.Easy; break; }
+                    if (diff == "2") { botDifficulty = Difficulty.Medium; break; }
+                    if (diff == "3") { botDifficulty = Difficulty.Hard; break; }
+                    Console.WriteLine("Неверный ввод. Введите 1, 2 или 3.");
+                }
+            }
+
+            
+            Console.WriteLine(botMode
+                ? "Запустить бота как сервер или клиент?"
+                : "Вы хотите быть сервером или клиентом?");
+            Console.WriteLine("1. Сервер");
+            Console.WriteLine("2. Клиент");
             while (true)
             {
                 string? input = Console.ReadLine();
                 if (input == "1")
                 {
-                    GameServer.StartServer(game);
+                    if (botMode) GameServer.StartServer(game, new Bot(), botDifficulty);
+                    else GameServer.StartServer(game);
                     break;
                 }
                 else if (input == "2")
                 {
-                    GameClient.StartClient(game);
+                    if (botMode) GameClient.StartClient(game, new Bot(), botDifficulty);
+                    else GameClient.StartClient(game);
                     break;
                 }
                 else
@@ -105,6 +135,7 @@ namespace ZeroApp
             }
         }
 
+       
         static void PlayGame()
         {
             Console.Clear();

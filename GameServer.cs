@@ -8,26 +8,24 @@ namespace ZeroApp
 {
     class GameServer
     {
-        // ── Настройки Heartbeat ──────────────────────────────────────
-        private const int PingIntervalMs = 23000;   // 3 секунды
-
-        // Сколько ждать PONG после отправки PING (миллисекунды)
-        private const int PongTimeoutMs = 45000;   // 5 секунд
-
-        // Таймаут сокета на получение данных (миллисекунды)
-        // Должно быть больше чем PingIntervalMs + PongTimeoutMs
-        private const int SocketReceiveTimeoutMs = 75_000; // 10 секунд
-        private const int SocketSendTimeoutMs = 8_000; //  5 секунд
-        // ────────────────────────────────────────────────────────────
+        private const int PingIntervalMs = 23000;
+        private const int PongTimeoutMs = 45000;
+        private const int SocketReceiveTimeoutMs = 75_000;
+        private const int SocketSendTimeoutMs = 8_000;
 
         private static volatile bool clientConnected = true;
         private static volatile bool pongReceived = false;
 
-        public static void StartServer(Game game)
+        // Оригинальный метод — для игры человека
+        public static void StartServer(Game game) =>
+            StartServer(game, bot: null, Difficulty.Easy);
+
+        // Новая перегрузка — bot != null означает режим бот-vs-бот
+        public static void StartServer(Game game, Bot? bot, Difficulty difficulty)
         {
             clientConnected = true;
 
-            char serverSymbol = ChooseSymbol();
+            char serverSymbol = bot != null ? 'X' : ChooseSymbol();
             char clientSymbol = serverSymbol == 'X' ? 'O' : 'X';
 
             TcpListener server = new TcpListener(IPAddress.Any, 5000);
@@ -35,16 +33,12 @@ namespace ZeroApp
             Console.WriteLine("Сервер запущен на порту 5000. Ожидание клиента...");
 
             TcpClient client = server.AcceptTcpClient();
-
-            // Настраиваем таймаут на уровне сокета:
-            // если данные не приходят 10 сек при чтении — исключение
             client.ReceiveTimeout = SocketReceiveTimeoutMs;
             client.SendTimeout = SocketSendTimeoutMs;
 
             NetworkStream stream = client.GetStream();
             Console.WriteLine("Клиент подключился!\n");
 
-            // Сообщаем клиенту его символ
             if (!SendMessage(stream, "SYMBOL:" + clientSymbol))
             {
                 Console.WriteLine("Не удалось отправить символ клиенту.");
@@ -60,9 +54,7 @@ namespace ZeroApp
                 return;
             }
 
-            // --- Поток Heartbeat ---
-            // Каждые 3 секунды шлём PING во время ожидания хода клиента.
-            // Если клиент не ответил PONG за 5 секунд — обрыв.
+            // Heartbeat-поток (без изменений)
             Thread heartbeat = new Thread(() =>
             {
                 while (clientConnected)
@@ -71,20 +63,14 @@ namespace ZeroApp
                     if (!clientConnected) break;
 
                     pongReceived = false;
-                    if (!SendMessage(stream, "PING"))
-                    {
-                        clientConnected = false;
-                        break;
-                    }
+                    if (!SendMessage(stream, "PING")) { clientConnected = false; break; }
 
-                    // Ждём PONG
                     int waited = 0;
                     while (!pongReceived && clientConnected && waited < PongTimeoutMs)
                     {
                         Thread.Sleep(100);
                         waited += 100;
                     }
-
                     if (!pongReceived)
                     {
                         Console.WriteLine("\n[!] Клиент не ответил на PING — соединение потеряно.");
@@ -95,40 +81,46 @@ namespace ZeroApp
             heartbeat.IsBackground = true;
             heartbeat.Start();
 
-            // --- Основной игровой цикл ---
             while (clientConnected)
             {
                 DrawBoard(game, serverSymbol);
 
                 if (currentPlayer == serverSymbol)
                 {
-                    // Ход сервера
-                    Console.WriteLine($"Ваш ход ({serverSymbol}).");
-                    while (clientConnected)
+                    // --- Ход сервера: человек ИЛИ бот ---
+                    if (bot != null)
                     {
-                        Console.Write("Введите координаты (строка столбец, например: 1 2): ");
-                        string? move = Console.ReadLine();
-                        if (TryApplyMove(game, move, currentPlayer))
-                            break;
-                        Console.WriteLine("Неверный ход, попробуйте снова.");
+                        // Бот-режим: без паузы, просто считаем ход
+                        var (r, c) = bot.GetMove(game, difficulty);
+                        game.MakeMove(r, c, serverSymbol);
+                        Console.WriteLine($"Бот-сервер ({serverSymbol}) ходит: {r + 1} {c + 1}");
+                        Thread.Sleep(300); // небольшая пауза для читаемости лога
                     }
-                    if (!clientConnected) break;
+                    else
+                    {
+                        // Режим человека — оригинальный код
+                        Console.WriteLine($"Ваш ход ({serverSymbol}).");
+                        while (clientConnected)
+                        {
+                            Console.Write("Введите координаты (строка столбец, например: 1 2): ");
+                            string? move = Console.ReadLine();
+                            if (TryApplyMove(game, move, currentPlayer)) break;
+                            Console.WriteLine("Неверный ход, попробуйте снова.");
+                        }
+                        if (!clientConnected) break;
+                    }
                 }
                 else
                 {
-                    // Ход клиента — читаем сообщения пока не получим ход (игнорируем PONG)
+                    // Ход клиента — ждём сообщение по сети (одинаково для обоих режимов)
                     Console.WriteLine($"Ожидание хода клиента ({clientSymbol})...");
                     string? move = null;
                     while (clientConnected)
                     {
                         move = ReceiveMessage(stream);
-                        if (move == null)
-                        {
-                            clientConnected = false;
-                            break;
-                        }
-                        if (move == "PONG") { pongReceived = true; continue; } // heartbeat ответ
-                        break; // это ход
+                        if (move == null) { clientConnected = false; break; }
+                        if (move == "PONG") { pongReceived = true; continue; }
+                        break;
                     }
 
                     if (!clientConnected || move == null)
@@ -144,7 +136,6 @@ namespace ZeroApp
                     }
                 }
 
-                // Проверка победы / ничьей
                 if (game.CheckWin(currentPlayer))
                 {
                     DrawBoard(game, serverSymbol);
@@ -171,14 +162,13 @@ namespace ZeroApp
                 }
             }
 
-            clientConnected = false; // останавливаем heartbeat
+            clientConnected = false;
             Console.WriteLine("\nНажмите любую клавишу для выхода...");
             Console.ReadKey();
             Cleanup(client, server);
         }
 
-        // ───── Вспомогательные методы ─────
-
+        // Все вспомогательные методы без изменений
         static char ChooseSymbol()
         {
             while (true)
@@ -199,7 +189,6 @@ namespace ZeroApp
             return SendMessage(stream, "BOARD|" + SerializeBoard(game) + "|" + turn);
         }
 
-        // Возвращает false если отправка не удалась (клиент отвалился)
         static bool SendMessage(NetworkStream stream, string message)
         {
             try
@@ -210,13 +199,9 @@ namespace ZeroApp
                 stream.Write(data, 0, data.Length);
                 return true;
             }
-            catch
-            {
-                return false;
-            }
+            catch { return false; }
         }
 
-        // Возвращает null при обрыве или таймауте
         static string? ReceiveMessage(NetworkStream stream)
         {
             try
@@ -230,7 +215,7 @@ namespace ZeroApp
                     read += r;
                 }
                 int len = BitConverter.ToInt32(lenBytes, 0);
-                if (len <= 0 || len > 4096) return null; // защита от мусора
+                if (len <= 0 || len > 4096) return null;
                 byte[] data = new byte[len];
                 read = 0;
                 while (read < len)
@@ -241,20 +226,13 @@ namespace ZeroApp
                 }
                 return Encoding.UTF8.GetString(data);
             }
-            catch (System.IO.IOException)
-            {
-                // Таймаут ReceiveTimeout или обрыв
-                return null;
-            }
-            catch
-            {
-                return null;
-            }
+            catch (System.IO.IOException) { return null; }
+            catch { return null; }
         }
 
         static string SerializeBoard(Game game)
         {
-            StringBuilder sb = new StringBuilder();
+            var sb = new StringBuilder();
             for (int i = 0; i < 3; i++)
                 for (int j = 0; j < 3; j++)
                     sb.Append(game.Board[i, j] == ' ' ? '_' : game.Board[i, j]);

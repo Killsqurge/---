@@ -7,11 +7,8 @@ namespace ZeroApp
 {
     class GameClient
     {
-        // ── Настройки таймаутов ──────────────────────────────────────
-        // Должно быть больше чем PingIntervalMs + PongTimeoutMs на сервере
-        private const int SocketReceiveTimeoutMs = 90_000; // 15 секунд
-        private const int SocketSendTimeoutMs = 10_000; //  5 секунд
-        // ────────────────────────────────────────────────────────────
+        private const int SocketReceiveTimeoutMs = 90_000;
+        private const int SocketSendTimeoutMs = 10_000;
 
         private static volatile bool myTurn = false;
         private static volatile bool gameOver = false;
@@ -19,7 +16,12 @@ namespace ZeroApp
         private static readonly object boardLock = new object();
         private static char mySymbol = '?';
 
-        public static void StartClient(Game game)
+        
+        public static void StartClient(Game game) =>
+            StartClient(game, bot: null, Difficulty.Easy);
+
+       
+        public static void StartClient(Game game, Bot? bot, Difficulty difficulty)
         {
             gameOver = false;
             serverAlive = true;
@@ -33,7 +35,6 @@ namespace ZeroApp
             TcpClient client;
             try
             {
-                // Таймаут подключения 5 секунд
                 client = new TcpClient();
                 if (!client.ConnectAsync(ip, 5000).Wait(5000))
                 {
@@ -47,14 +48,11 @@ namespace ZeroApp
                 return;
             }
 
-            // Таймаут на получение данных — 15 сек
-            // (больше чем интервал PING=3сек + ожидание 5сек на сервере)
             client.ReceiveTimeout = SocketReceiveTimeoutMs;
             client.SendTimeout = SocketSendTimeoutMs;
 
             NetworkStream stream = client.GetStream();
 
-            // Первое сообщение — символ
             string? symbolMsg = ReceiveMessage(stream);
             if (symbolMsg == null || !symbolMsg.StartsWith("SYMBOL:"))
             {
@@ -63,9 +61,9 @@ namespace ZeroApp
                 return;
             }
             mySymbol = symbolMsg[7];
-            Console.WriteLine($"Подключено! Вы играете за {mySymbol}.\n");
+            Console.WriteLine($"Подключено! {(bot != null ? "Бот играет" : "Вы играете")} за {mySymbol}.\n");
 
-            // --- Поток приёма сообщений ---
+            
             Thread receiveThread = new Thread(() =>
             {
                 while (!gameOver && serverAlive)
@@ -74,7 +72,6 @@ namespace ZeroApp
 
                     if (message == null)
                     {
-                        // null = обрыв или таймаут
                         if (!gameOver)
                         {
                             serverAlive = false;
@@ -84,7 +81,6 @@ namespace ZeroApp
                         break;
                     }
 
-                    // Heartbeat: сервер прислал PING — отвечаем PONG
                     if (message == "PING")
                     {
                         SendMessage(stream, "PONG");
@@ -106,13 +102,13 @@ namespace ZeroApp
                         myTurn = turnFlag == "YOUR_TURN";
 
                         if (myTurn)
-                            Console.WriteLine(">>> Ваш ход! <<<");
+                            Console.WriteLine(bot != null ? ">>> Ход бота-клиента <<<" : ">>> Ваш ход! <<<");
                         else if (turnFlag == "WAIT")
                             Console.WriteLine("Ожидание хода противника...");
                     }
                     else if (message == "INVALID")
                     {
-                        Console.WriteLine("❌ Неверный ход. Попробуйте снова.");
+                        Console.WriteLine("❌ Неверный ход. Повтор.");
                         myTurn = true;
                     }
                     else if (message.StartsWith("END:"))
@@ -123,8 +119,8 @@ namespace ZeroApp
                         Console.WriteLine();
                         switch (result)
                         {
-                            case "WIN": Console.WriteLine("🎉 Вы победили!"); break;
-                            case "LOSE": Console.WriteLine("😞 Противник победил."); break;
+                            case "WIN": Console.WriteLine(bot != null ? $"Бот-клиент ({mySymbol}) победил!" : "🎉 Вы победили!"); break;
+                            case "LOSE": Console.WriteLine(bot != null ? $"Бот-клиент ({mySymbol}) проиграл." : "😞 Противник победил."); break;
                             case "DRAW": Console.WriteLine("🤝 Ничья!"); break;
                         }
                     }
@@ -133,7 +129,7 @@ namespace ZeroApp
             receiveThread.IsBackground = true;
             receiveThread.Start();
 
-            // --- Основной поток: ввод хода ---
+          
             while (!gameOver && serverAlive)
             {
                 while (!myTurn && !gameOver && serverAlive)
@@ -141,49 +137,70 @@ namespace ZeroApp
 
                 if (gameOver || !serverAlive) break;
 
-                Console.Write($"Ваш ход [{mySymbol}] (строка столбец, например: 1 2): ");
-                string? input = Console.ReadLine();
-
-                // Пока игрок вводил — сервер мог отвалиться
-                if (!serverAlive) break;
-                if (string.IsNullOrWhiteSpace(input)) continue;
-
-                string[] parts = input.Trim().Split(' ');
-                if (parts.Length != 2)
+                if (bot != null)
                 {
-                    Console.WriteLine("Неверный формат. Пример: 1 2");
-                    continue;
-                }
-                if (!int.TryParse(parts[0], out int row) || !int.TryParse(parts[1], out int col))
-                {
-                    Console.WriteLine("Координаты должны быть числами.");
-                    continue;
-                }
+                    
+                    Thread.Sleep(300); 
 
-                row--; col--;
-                if (row < 0 || row > 2 || col < 0 || col > 2)
-                {
-                    Console.WriteLine("Координаты от 1 до 3.");
-                    continue;
-                }
+                    (int row, int col) move;
+                    lock (boardLock)
+                        move = bot.GetMove(game, difficulty);
 
-                lock (boardLock)
-                {
-                    if (game.Board[row, col] != ' ')
+                    Console.WriteLine($"Бот-клиент ({mySymbol}) ходит: {move.row + 1} {move.col + 1}");
+
+                    if (!SendMessage(stream, $"{move.row} {move.col}"))
                     {
-                        Console.WriteLine("Эта клетка уже занята!");
+                        Console.WriteLine("\n[!] Не удалось отправить ход.");
+                        serverAlive = false;
+                        break;
+                    }
+                    myTurn = false;
+                }
+                else
+                {
+                    
+                    Console.Write($"Ваш ход [{mySymbol}] (строка столбец, например: 1 2): ");
+                    string? input = Console.ReadLine();
+
+                    if (!serverAlive) break;
+                    if (string.IsNullOrWhiteSpace(input)) continue;
+
+                    string[] parts = input.Trim().Split(' ');
+                    if (parts.Length != 2)
+                    {
+                        Console.WriteLine("Неверный формат. Пример: 1 2");
                         continue;
                     }
-                }
+                    if (!int.TryParse(parts[0], out int row) || !int.TryParse(parts[1], out int col))
+                    {
+                        Console.WriteLine("Координаты должны быть числами.");
+                        continue;
+                    }
 
-                if (!SendMessage(stream, $"{row} {col}"))
-                {
-                    Console.WriteLine("\n[!] Не удалось отправить ход — соединение потеряно.");
-                    serverAlive = false;
-                    break;
-                }
+                    row--; col--;
+                    if (row < 0 || row > 2 || col < 0 || col > 2)
+                    {
+                        Console.WriteLine("Координаты от 1 до 3.");
+                        continue;
+                    }
 
-                myTurn = false;
+                    lock (boardLock)
+                    {
+                        if (game.Board[row, col] != ' ')
+                        {
+                            Console.WriteLine("Эта клетка уже занята!");
+                            continue;
+                        }
+                    }
+
+                    if (!SendMessage(stream, $"{row} {col}"))
+                    {
+                        Console.WriteLine("\n[!] Не удалось отправить ход — соединение потеряно.");
+                        serverAlive = false;
+                        break;
+                    }
+                    myTurn = false;
+                }
             }
 
             if (!serverAlive && !gameOver)
@@ -194,8 +211,7 @@ namespace ZeroApp
             try { client.Close(); } catch { }
         }
 
-        // ───── Вспомогательные методы ─────
-
+        
         static bool SendMessage(NetworkStream stream, string message)
         {
             try
@@ -206,10 +222,7 @@ namespace ZeroApp
                 stream.Write(data, 0, data.Length);
                 return true;
             }
-            catch
-            {
-                return false;
-            }
+            catch { return false; }
         }
 
         static string? ReceiveMessage(NetworkStream stream)
@@ -236,14 +249,8 @@ namespace ZeroApp
                 }
                 return Encoding.UTF8.GetString(data);
             }
-            catch (System.IO.IOException)
-            {
-                return null; // таймаут или обрыв
-            }
-            catch
-            {
-                return null;
-            }
+            catch (System.IO.IOException) { return null; }
+            catch { return null; }
         }
 
         static char[,] DeserializeBoard(string data)
@@ -259,7 +266,7 @@ namespace ZeroApp
         {
             lock (boardLock)
             {
-                Console.WriteLine($"\n  [Вы: {mySymbol}]");
+                Console.WriteLine($"\n  [Бот/Игрок: {mySymbol}]");
                 Console.WriteLine("    1   2   3");
                 Console.WriteLine("  ╔═══╦═══╦═══╗");
                 for (int i = 0; i < 3; i++)
